@@ -1,0 +1,211 @@
+# Order Execution — Step-wise Implementation
+
+`POST /orders` places a BUY or SELL order for a user, checks market hours and funds, simulates execution, and stores the order in Redis.
+
+## Requirements
+
+1. Check whether the market is open; if not, schedule the order for the next market open.
+2. SELL: check the user holds enough quantity of each stock.
+3. BUY: check the user's wallet balance covers the trade.
+4. Simulate execution of the trade if the above conditions are met.
+5. Store the order in Redis the same way order-splitter records are stored.
+
+## Files
+
+| File | Purpose |
+| --- | --- |
+| `src/common/redis/redis-record.repository.ts` | Shared Redis storage base class (used by orders and order-splitter) |
+| `src/common/market-hours.ts` | `isMarketOpen()` and `nextMarketOpen()` |
+| `src/common/constant.ts` | Market hours, timezone, demo user seed |
+| `src/orders/dto/create-order.dto.ts` | Request body: `userId`, `type`, `orderList` |
+| `src/orders/dto/order-list.dto.ts` | Order line: `symbol`, `quantity`, optional `price` / `name` |
+| `src/orders/orders.repository.ts` | Orders, wallet and holdings storage |
+| `src/orders/orders.service.ts` | Order flow: checks, scheduling, execution |
+| `src/orders/orders.controller.ts` | HTTP endpoints |
+| `src/orders/orders.module.ts` | Wires controller, service, repository |
+
+---
+
+## Step 1 — Shared Redis storage
+
+Order-splitter's storage logic was moved into an abstract base class, `RedisRecordRepository`, so orders are stored in exactly the same way.
+
+Key layout for a repository with prefix `<prefix>`:
+
+| Key | Type | Contents |
+| --- | --- | --- |
+| `<prefix>:order:<id>` | string | JSON document of the record |
+| `<prefix>:orders` | sorted set | record ids, scored by `createdAt` (ms) |
+
+Methods: `save()` (SET + ZADD in one MULTI), `findById()`, `findAll(offset, limit)` (newest first via ZREVRANGE + MGET), `clear()` (SCAN + DEL on `<prefix>:*`, never FLUSHDB).
+
+- `OrderSplitterRepository` extends it with prefix `order-splitter` (keys unchanged).
+- `OrdersRepository` extends it with prefix `orders`.
+
+## Step 2 — Users, wallets and holdings
+
+The codebase had no notion of a user, so the order request carries a `userId`, and each user has:
+
+| Key | Type | Contents |
+| --- | --- | --- |
+| `orders:wallet:<userId>` | string | balance as a decimal string |
+| `orders:holdings:<userId>` | hash | `symbol -> quantity` (decimal string) |
+
+`OrdersRepository` adds:
+- `getBalance(userId)` — returns `'0'` for an unknown user.
+- `getHoldings(userId)`
+- `applyTrade(userId, balance, holdings)` — writes the new balance and holdings in one MULTI; positions that reach zero are deleted.
+- `seedUser(userId, balance, holdings)`
+
+On startup (`onApplicationBootstrap`) the service clears all `orders:*` keys (data must not survive a restart) and seeds a demo user from `DEMO_USER` in `src/common/constant.ts`:
+
+```
+userId: demo-user   balance: 10000   holdings: { AAPL: 10, TSLA: 5 }
+```
+
+## Step 3 — Request validation
+
+`CreateOrderDTO`
+- `userId` — non-empty string
+- `type` — `BUY` or `SELL`
+- `orderList` — non-empty array of `OrderListDTO`
+
+`OrderListDTO`
+- `symbol` — non-empty string
+- `quantity` — positive number, at most `QUANTITY_DECIMAL_PLACES` (3) decimals
+- `price` — optional, ≥ 0; defaults to `FIXED_PRICE` ($100)
+- `name` — optional string
+
+Invalid requests return `400` with a list of messages (global `ValidationPipe` + `validationExceptionFactory`).
+
+## Step 4 — Build the order
+
+For each line (all arithmetic in `decimal.js`):
+- `price = item.price || FIXED_PRICE`
+- `quantity` rounded down to `QUANTITY_DECIMAL_PLACES`
+- `amount = price × quantity`, rounded half-up to 2 decimals
+
+`totalAmount` is the sum of line amounts. The order starts with `status: SCHEDULED`.
+
+## Step 5 — Check market hours
+
+`src/common/market-hours.ts`:
+- Session: Monday–Friday, 09:30 (inclusive) to 16:00 (exclusive), `America/New_York`.
+- Wall-clock time is computed with `Intl.DateTimeFormat`, so daylight saving time is handled.
+- `isMarketOpen(now)` — weekday and within the session.
+- `nextMarketOpen(now)` — returns `now` if open, else the next weekday's 09:30 New York time as a UTC instant.
+- Exchange holidays are not modelled.
+
+## Step 6 — Check funds
+
+`checkFunds(order)` returns a list of reasons the order cannot go through (empty = OK):
+
+- **BUY:** wallet balance must be ≥ `totalAmount`.
+  `Insufficient wallet balance: required 150, available 100`
+- **SELL:** for each symbol, held quantity must be ≥ the requested quantity. Quantities for the same symbol appearing more than once in `orderList` are summed first.
+  `Insufficient TSLA quantity: required 50, available 5`
+
+## Step 7 — Place the order
+
+**Market closed**
+1. Run `checkFunds`; if it fails, return `400` and store nothing (fail fast).
+2. Set `scheduledFor = nextMarketOpen(now)`.
+3. Save the order with `status: SCHEDULED`.
+4. Start an in-memory timer that calls `executeScheduled(id)` at `scheduledFor`.
+
+**Market open**
+1. Take the per-user lock.
+2. Run `checkFunds`; if it fails, return `400` and store nothing.
+3. Execute (Step 8) and save the order.
+
+## Step 8 — Simulate execution
+
+`execute(order)` (caller holds the user lock):
+- **BUY:** balance −= `totalAmount`; holdings[symbol] += quantity.
+- **SELL:** balance += `totalAmount`; holdings[symbol] −= quantity.
+- Writes balance and holdings via `applyTrade` (one MULTI).
+- Sets `status: EXECUTED` and `executedAt`.
+
+## Step 9 — Run scheduled orders
+
+`executeScheduled(id)`:
+1. Load the order; skip it unless it is still `SCHEDULED`.
+2. Take the per-user lock and re-run `checkFunds` (funds may have changed since it was placed).
+3. Pass → execute and save as `EXECUTED`.
+   Fail → save as `FAILED` with `failureReason`.
+
+Timers are cleared on module shutdown (`onModuleDestroy`).
+
+## Step 10 — Concurrency
+
+`withUserLock(userId, fn)` chains a user's trades on an in-memory promise so balance/holdings read-modify-write steps never interleave.
+
+**Limitation:** both the lock and the scheduling timers live in process memory, so this is correct only for a single app instance. Multiple instances sharing one Redis would need a Redis-based lock and a shared scheduler (e.g. a sorted set of due orders polled by a worker).
+
+## Step 11 — Endpoints
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/orders` | Place an order |
+| `GET` | `/orders` | Order history, newest first |
+| `GET` | `/orders/:id` | One order (UUID); `404` if missing |
+| `GET` | `/orders/users/:userId/portfolio` | Wallet balance and holdings |
+
+### Example
+
+Request:
+```json
+POST /orders
+{
+  "userId": "demo-user",
+  "type": "BUY",
+  "orderList": [{ "symbol": "AAPL", "quantity": 1.5 }]
+}
+```
+
+Response (market closed):
+```json
+{
+  "id": "db5a3c98-48df-414f-89d2-4c5d4657482e",
+  "createdAt": "2026-11-30T07:27:24.543Z",
+  "userId": "demo-user",
+  "type": "BUY",
+  "status": "SCHEDULED",
+  "totalAmount": 150,
+  "orders": [{ "symbol": "AAPL", "quantity": 1.5, "price": 100, "amount": 150 }],
+  "scheduledFor": "2026-11-30T14:30:00.000Z"
+}
+```
+
+Insufficient funds:
+```json
+{ "message": ["Insufficient TSLA quantity: required 50, available 5"], "error": "Bad Request", "statusCode": 400 }
+```
+
+### Order record fields
+
+| Field | Notes |
+| --- | --- |
+| `id`, `createdAt` | UUID, ISO timestamp |
+| `userId`, `type` | from the request |
+| `status` | `SCHEDULED` \| `EXECUTED` \| `FAILED` |
+| `totalAmount` | sum of line amounts |
+| `orders` | `{ symbol, name?, price, quantity, amount }[]` |
+| `scheduledFor` | set when placed while the market is closed |
+| `executedAt` | set on execution |
+| `failureReason` | set when a scheduled order fails its re-check |
+
+## Step 12 — Tests
+
+- `src/common/market-hours.spec.ts` — session boundaries, weekends, EST vs EDT, the DST switch weekend.
+- `src/orders/orders.service.spec.ts` — real `OrdersRepository` on `ioredis-mock` with a faked clock:
+  - BUY executes when open and debits the wallet
+  - SELL credits the wallet and removes fully sold positions
+  - BUY over balance is rejected and nothing is stored
+  - SELL over holdings is rejected (including repeated symbols and unheld symbols)
+  - closed market schedules for the next open, then executes on schedule
+  - scheduled order is marked `FAILED` if funds are gone at execution time
+  - history is returned newest first
+- `src/orders/orders.controller.spec.ts` — controller wiring.
+
+Run: `yarn test`
