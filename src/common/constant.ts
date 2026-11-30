@@ -17,3 +17,7 @@ export const DEMO_USER = {
   balance: 10000,
   holdings: { AAPL: 10, TSLA: 5 } as Record<string, number>,
 };
+
+// Users the partner may act for (mock verification, see src/users/user-verification.service.ts).
+// 'empty-user' has no wallet or holdings, so tests can exercise insufficient-funds paths.
+export const MOCK_USERS: readonly string[] = [DEMO_USER.userId, 'empty-user'];

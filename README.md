@@ -7,7 +7,7 @@ NestJS proof-of-concept for a robo-advisor's managed investments:
 - **History:** past splits and orders.
 - **Admin settings:** the allowed decimal places for share quantities can be changed at runtime.
 
-Requirements: `docs/requirement.md`. Design notes: `docs/order-execution.md`, `docs/order-splitter.md`.
+Requirements: `docs/requirement.md`. Design notes: `docs/order-execution.md`, `docs/order-splitter.md`, `docs/auth.md` (planned auth, not yet implemented).
 
 ## Setup
 
@@ -30,6 +30,7 @@ Read from the environment or a `.env` file. Validated at startup; an invalid val
 | `REDIS_MODE` | `memory` | `memory` = in-process Redis; `redis` = connect to a real server (`REDIS_HOST` / `REDIS_PORT`) |
 | `QUANTITY_DECIMAL_PLACES` | `3` | Default max decimal places for share quantities (2–7). Admins can override at runtime. |
 | `ADMIN_API_KEY` | — | Key required in the `x-api-key` header for `/admin` routes (min 16 chars). Unset = admin API disabled. |
+| `PARTNER_API_KEY` | — | Key required in the `x-api-key` header for `/order-splitter` and `/orders` routes (min 16 chars). Unset = partner API disabled. |
 
 ## Endpoints
 
@@ -41,13 +42,23 @@ All request and response bodies are JSON. Amounts are USD.
 | `GET` | `/order-splitter` | Historic splits, newest first (paged) |
 | `GET` | `/order-splitter/:id` | One split |
 | `POST` | `/orders` | Place a BUY or SELL order |
-| `GET` | `/orders` | Historic orders, newest first (paged) |
-| `GET` | `/orders/:id` | One order |
-| `GET` | `/orders/users/:userId/portfolio` | A user's wallet balance and holdings |
-| `GET` | `/admin/settings` | Current settings (needs `x-api-key`) |
-| `PATCH` | `/admin/settings` | Update settings (needs `x-api-key`) |
+| `GET` | `/orders` | The caller's orders, newest first (paged) |
+| `GET` | `/orders/:id` | One of the caller's orders |
+| `GET` | `/orders/portfolio` | The caller's wallet balance and holdings |
+| `GET` | `/admin/settings` | Current settings |
+| `PATCH` | `/admin/settings` | Update settings |
 
-Full request/response schemas and examples are in Swagger UI at `/docs`.
+Full request/response schemas and examples are in Swagger UI at `/docs` (use **Authorize** to set the headers).
+
+### Auth
+
+| Routes | Headers |
+| --- | --- |
+| `/order-splitter/*` | `x-api-key: <PARTNER_API_KEY>` |
+| `/orders/*` | `x-api-key: <PARTNER_API_KEY>` and `x-user-id: <user>` (must be a known user: `demo-user` or `empty-user`) |
+| `/admin/*` | `x-api-key: <ADMIN_API_KEY>` |
+
+Missing or wrong key, or missing `x-user-id` → `401`; key not configured, or unknown user → `403`. `/` and `/docs` are public. Design: `docs/auth.md`.
 
 ### Rules
 
@@ -64,7 +75,8 @@ Full request/response schemas and examples are in Swagger UI at `/docs`.
 Split $100 into 60% AAPL (fixed price) and 40% TSLA (partner price $333):
 
 ```bash
-curl -X POST localhost:4002/order-splitter -H 'content-type: application/json' -d '{
+curl -X POST localhost:4002/order-splitter \
+  -H 'x-api-key: local-partner-key-123456' -H 'content-type: application/json' -d '{
   "type": "BUY", "totalAmount": 100, "modelName": "Growth",
   "model": [
     { "symbol": "AAPL", "sharePercentage": 60 },
@@ -88,8 +100,10 @@ curl -X POST localhost:4002/order-splitter -H 'content-type: application/json' -
 Buy 1.5 AAPL for the demo user:
 
 ```bash
-curl -X POST localhost:4002/orders -H 'content-type: application/json' -d '{
-  "userId": "demo-user", "type": "BUY",
+curl -X POST localhost:4002/orders \
+  -H 'x-api-key: local-partner-key-123456' -H 'x-user-id: demo-user' \
+  -H 'content-type: application/json' -d '{
+  "type": "BUY",
   "orderList": [{ "symbol": "AAPL", "quantity": 1.5 }]
 }'
 ```

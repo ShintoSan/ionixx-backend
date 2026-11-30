@@ -4,3 +4,4 @@
 process.env.REDIS_MODE = 'memory';
 process.env.QUANTITY_DECIMAL_PLACES = '3';
 process.env.ADMIN_API_KEY = 'e2e-admin-key-0123456789';
+process.env.PARTNER_API_KEY = 'e2e-partner-key-0123456789';

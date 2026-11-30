@@ -17,7 +17,7 @@
 | `src/common/redis/redis-record.repository.ts` | Shared Redis storage base class (used by orders and order-splitter) |
 | `src/common/market-hours.ts` | `isMarketOpen()` and `nextMarketOpen()` |
 | `src/common/constant.ts` | Market hours, timezone, demo user seed |
-| `src/orders/dto/create-order.dto.ts` | Request body: `userId`, `type`, `orderList` |
+| `src/orders/dto/create-order.dto.ts` | Request body: `type`, `orderList` (the user comes from the `x-user-id` header, see `docs/auth.md`) |
 | `src/orders/dto/order-list.dto.ts` | Order line: `symbol`, `quantity`, optional `price` / `name` |
 | `src/orders/orders.repository.ts` | Orders, wallet and holdings storage |
 | `src/orders/orders.service.ts` | Order flow: checks, scheduling, execution |
@@ -44,12 +44,13 @@ Methods: `save()` (SET + ZADD in one MULTI), `findById()`, `findAll(offset, limi
 
 ## Step 2 — Users, wallets and holdings
 
-The codebase had no notion of a user, so the order request carries a `userId`, and each user has:
+The codebase had no notion of a user. The user is now taken from the verified `x-user-id` header (see `docs/auth.md`), and each user has:
 
 | Key | Type | Contents |
 | --- | --- | --- |
 | `orders:wallet:<userId>` | string | balance as a decimal string |
 | `orders:holdings:<userId>` | hash | `symbol -> quantity` (decimal string) |
+| `orders:user:<userId>:orders` | sorted set | the user's order ids scored by `createdAt`, for per-user listing |
 
 `OrdersRepository` adds:
 - `getBalance(userId)` — returns `'0'` for an unknown user.
@@ -66,7 +67,6 @@ userId: demo-user   balance: 10000   holdings: { AAPL: 10, TSLA: 5 }
 ## Step 3 — Request validation
 
 `CreateOrderDTO`
-- `userId` — non-empty string
 - `type` — `BUY` or `SELL`
 - `orderList` — non-empty array of `OrderListDTO`
 
@@ -146,17 +146,19 @@ Timers are cleared on module shutdown (`onModuleDestroy`).
 | Method | Path | Description |
 | --- | --- | --- |
 | `POST` | `/orders` | Place an order |
-| `GET` | `/orders` | Order history, newest first. `?offset=` (default 0), `?limit=` (1–100, default 50); total in `X-Total-Count` header |
-| `GET` | `/orders/:id` | One order (UUID); `404` if missing |
-| `GET` | `/orders/users/:userId/portfolio` | Wallet balance and holdings |
+| `GET` | `/orders` | The caller's order history, newest first. `?offset=` (default 0), `?limit=` (1–100, default 50); total in `X-Total-Count` header |
+| `GET` | `/orders/:id` | One order (UUID); `404` if missing or another user's |
+| `GET` | `/orders/portfolio` | The caller's wallet balance and holdings |
 
 ### Example
 
 Request:
 ```json
 POST /orders
+x-api-key: <PARTNER_API_KEY>
+x-user-id: demo-user
+
 {
-  "userId": "demo-user",
   "type": "BUY",
   "orderList": [{ "symbol": "AAPL", "quantity": 1.5 }]
 }
@@ -186,7 +188,8 @@ Insufficient funds:
 | Field | Notes |
 | --- | --- |
 | `id`, `createdAt` | UUID, ISO timestamp |
-| `userId`, `type` | from the request |
+| `userId` | the verified `x-user-id` header |
+| `type` | from the request body |
 | `status` | `SCHEDULED` \| `EXECUTED` \| `FAILED` |
 | `totalAmount` | sum of line amounts |
 | `orders` | `{ symbol, name?, price, quantity, amount }[]` |

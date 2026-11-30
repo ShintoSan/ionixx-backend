@@ -1,13 +1,21 @@
 import { INestApplication } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import * as request from 'supertest';
 import { AppModule } from '../../src/app.module';
 import { configureApp } from '../../src/app.setup';
 
 export const ADMIN_KEY = process.env.ADMIN_API_KEY;
+export const PARTNER_KEY = process.env.PARTNER_API_KEY;
+
+/** Supertest agent that sends the partner `x-api-key` on every request. */
+export const partnerHttp = (app: INestApplication) =>
+  request.agent(app.getHttpServer()).set('x-api-key', PARTNER_KEY);
 
 /** Full app (AppModule + main.ts setup) on in-memory Redis, logging off. Data is fresh per app. */
 export async function createTestApp(): Promise<INestApplication> {
-  const moduleRef = await Test.createTestingModule({ imports: [AppModule] }).compile();
+  const moduleRef = await Test.createTestingModule({
+    imports: [AppModule],
+  }).compile();
   const app = configureApp(moduleRef.createNestApplication({ logger: false }));
   await app.init();
   return app;
