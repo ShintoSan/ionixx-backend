@@ -6,4 +6,6 @@ import { Transform } from 'class-transformer';
  * rejected by @IsNotEmpty. Non-strings pass through for @IsString to report.
  */
 export const NormalizeSymbol = () =>
-  Transform(({ value }) => (typeof value === 'string' ? value.trim().toUpperCase() : value));
+  Transform(({ value }) =>
+    typeof value === 'string' ? value.trim().toUpperCase() : value,
+  );

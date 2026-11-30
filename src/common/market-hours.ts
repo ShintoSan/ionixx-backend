@@ -27,20 +27,42 @@ const formatter = new Intl.DateTimeFormat('en-US', {
 
 function zonedParts(date: Date): ZonedParts {
   const p = Object.fromEntries(
-    formatter.formatToParts(date).map(({ type, value }) => [type, Number(value)]),
+    formatter
+      .formatToParts(date)
+      .map(({ type, value }) => [type, Number(value)]),
   );
-  return { year: p.year, month: p.month, day: p.day, hour: p.hour, minute: p.minute, second: p.second };
+  return {
+    year: p.year,
+    month: p.month,
+    day: p.day,
+    hour: p.hour,
+    minute: p.minute,
+    second: p.second,
+  };
 }
 
 /** Offset (ms) of MARKET_TIMEZONE from UTC at the given instant. */
 function offsetMs(date: Date): number {
   const p = zonedParts(date);
-  const asUtc = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second);
+  const asUtc = Date.UTC(
+    p.year,
+    p.month - 1,
+    p.day,
+    p.hour,
+    p.minute,
+    p.second,
+  );
   return asUtc - (date.getTime() - date.getUTCMilliseconds());
 }
 
 /** UTC instant for a wall-clock time in MARKET_TIMEZONE. */
-function zonedToUtc(year: number, month: number, day: number, hour: number, minute: number): Date {
+function zonedToUtc(
+  year: number,
+  month: number,
+  day: number,
+  hour: number,
+  minute: number,
+): Date {
   const guess = Date.UTC(year, month - 1, day, hour, minute);
   let ts = guess - offsetMs(new Date(guess));
   ts = guess - offsetMs(new Date(ts)); // second pass corrects across a DST boundary
@@ -52,7 +74,8 @@ const isWeekday = (year: number, month: number, day: number) => {
   return dow >= 1 && dow <= 5;
 };
 
-const toMinutes = ({ hour, minute }: { hour: number; minute: number }) => hour * 60 + minute;
+const toMinutes = ({ hour, minute }: { hour: number; minute: number }) =>
+  hour * 60 + minute;
 
 export function isMarketOpen(now: Date = new Date()): boolean {
   const p = zonedParts(now);
@@ -67,7 +90,11 @@ export function nextMarketOpen(now: Date = new Date()): Date {
   const p = zonedParts(now);
   for (let i = 0; i <= 7; i++) {
     const d = new Date(Date.UTC(p.year, p.month - 1, p.day + i));
-    const [y, m, day] = [d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate()];
+    const [y, m, day] = [
+      d.getUTCFullYear(),
+      d.getUTCMonth() + 1,
+      d.getUTCDate(),
+    ];
     if (!isWeekday(y, m, day)) continue;
     const open = zonedToUtc(y, m, day, MARKET_OPEN.hour, MARKET_OPEN.minute);
     if (open.getTime() > now.getTime()) return open;

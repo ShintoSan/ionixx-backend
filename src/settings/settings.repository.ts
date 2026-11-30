@@ -26,7 +26,13 @@ export class SettingsRepository {
   async clear(): Promise<void> {
     let cursor = '0';
     do {
-      const [next, keys] = await this.redis.scan(cursor, 'MATCH', `${PREFIX}:*`, 'COUNT', 500);
+      const [next, keys] = await this.redis.scan(
+        cursor,
+        'MATCH',
+        `${PREFIX}:*`,
+        'COUNT',
+        500,
+      );
       if (keys.length) await this.redis.del(...keys);
       cursor = next;
     } while (cursor !== '0');

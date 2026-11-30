@@ -37,7 +37,9 @@ export class SettingsService implements OnApplicationBootstrap {
     const stored = await this.settingsRepository.getAll();
     const isSet = stored[QUANTITY_DECIMAL_PLACES] !== undefined;
     return {
-      quantityDecimalPlaces: isSet ? Number(stored[QUANTITY_DECIMAL_PLACES]) : this.defaultQuantityDecimalPlaces,
+      quantityDecimalPlaces: isSet
+        ? Number(stored[QUANTITY_DECIMAL_PLACES])
+        : this.defaultQuantityDecimalPlaces,
       source: isSet ? 'admin' : 'default',
       updatedAt: stored[UPDATED_AT] ?? null,
     };
@@ -48,7 +50,9 @@ export class SettingsService implements OnApplicationBootstrap {
       [QUANTITY_DECIMAL_PLACES]: String(dto.quantityDecimalPlaces),
       [UPDATED_AT]: new Date().toISOString(),
     });
-    this.logger.log(`quantityDecimalPlaces set to ${dto.quantityDecimalPlaces}`);
+    this.logger.log(
+      `quantityDecimalPlaces set to ${dto.quantityDecimalPlaces}`,
+    );
     return this.getSettings();
   }
 

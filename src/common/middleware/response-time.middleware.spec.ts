@@ -17,7 +17,9 @@ describe('ResponseTimeMiddleware', () => {
     expect(log).not.toHaveBeenCalled();
 
     res.emit('finish');
-    expect(log).toHaveBeenCalledWith(expect.stringMatching(/^POST \/order-splitter 201 - \d+\.\d{2}ms$/));
+    expect(log).toHaveBeenCalledWith(
+      expect.stringMatching(/^POST \/order-splitter 201 - \d+\.\d{2}ms$/),
+    );
     log.mockRestore();
   });
 });

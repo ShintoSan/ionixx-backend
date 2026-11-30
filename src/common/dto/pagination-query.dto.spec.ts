@@ -2,7 +2,10 @@ import { PaginationQueryDto } from './pagination-query.dto';
 import { bodyValidator } from '../testing/validate-body';
 
 // Query values arrive as strings.
-const { validate: parse, messages } = bodyValidator(PaginationQueryDto, 'query');
+const { validate: parse, messages } = bodyValidator(
+  PaginationQueryDto,
+  'query',
+);
 
 describe('PaginationQueryDto', () => {
   it('defaults to offset 0, limit 50', async () => {
@@ -10,7 +13,10 @@ describe('PaginationQueryDto', () => {
   });
 
   it('converts numeric strings', async () => {
-    expect(await parse({ offset: '20', limit: '100' })).toEqual({ offset: 20, limit: 100 });
+    expect(await parse({ offset: '20', limit: '100' })).toEqual({
+      offset: 20,
+      limit: 100,
+    });
   });
 
   it.each([

@@ -17,8 +17,14 @@ import { ADMIN_API_KEY_SECURITY } from '../swagger';
 
 @ApiTags('admin')
 @ApiSecurity(ADMIN_API_KEY_SECURITY)
-@ApiUnauthorizedResponse({ type: ErrorResponse, description: 'Missing or wrong x-api-key' })
-@ApiForbiddenResponse({ type: ErrorResponse, description: 'Admin API disabled (ADMIN_API_KEY not set)' })
+@ApiUnauthorizedResponse({
+  type: ErrorResponse,
+  description: 'Missing or wrong x-api-key',
+})
+@ApiForbiddenResponse({
+  type: ErrorResponse,
+  description: 'Admin API disabled (ADMIN_API_KEY not set)',
+})
 @Controller('admin/settings')
 @UseGuards(AdminApiKeyGuard)
 export class SettingsController {
@@ -34,7 +40,8 @@ export class SettingsController {
   @Patch()
   @ApiOperation({
     summary: 'Update settings',
-    description: 'Applies to the next request; stored in Redis and reset to the env default on restart.',
+    description:
+      'Applies to the next request; stored in Redis and reset to the env default on restart.',
   })
   @ApiOkResponse({ type: SettingsResponse })
   @ApiBadRequestResponse({ type: ErrorResponse })

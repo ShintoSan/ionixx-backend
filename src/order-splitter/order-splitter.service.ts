@@ -1,9 +1,17 @@
-import { BadRequestException, Injectable, NotFoundException, OnApplicationBootstrap } from '@nestjs/common';
+import {
+  BadRequestException,
+  Injectable,
+  NotFoundException,
+  OnApplicationBootstrap,
+} from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { CreateOrderSplitterDto } from './dto/create-order-splitter.dto';
 import Decimal from 'decimal.js';
 import { FIXED_PRICE } from '../common/constant';
-import { OrderSplitterRepository, StoredOrder } from './order-splitter.repository';
+import {
+  OrderSplitterRepository,
+  StoredOrder,
+} from './order-splitter.repository';
 import { Page } from '../common/dto/pagination-query.dto';
 import { isMarketOpen, nextMarketOpen } from '../common/market-hours';
 import { SettingsService } from '../settings/settings.service';
@@ -24,11 +32,15 @@ export class OrderSplitterService implements OnApplicationBootstrap {
   async create(createOrderSplitterDto: CreateOrderSplitterDto) {
     const { model, type, modelName } = createOrderSplitterDto;
     const now = new Date();
-    const quantityDecimalPlaces = await this.settingsService.getQuantityDecimalPlaces();
+    const quantityDecimalPlaces =
+      await this.settingsService.getQuantityDecimalPlaces();
     const totalAmount = new Decimal(createOrderSplitterDto.totalAmount);
 
     // 1. Amounts: exact to the cent and summing to totalAmount (largest-remainder method).
-    const amounts = allocateAmounts(totalAmount, model.map((element) => element.sharePercentage));
+    const amounts = allocateAmounts(
+      totalAmount,
+      model.map((element) => element.sharePercentage),
+    );
 
     // 2. Quantities: rounded DOWN so a line never costs more than its amount. `value` is what
     //    that quantity actually costs; the gap to `amount` is reported as uninvestedAmount.
@@ -36,9 +48,13 @@ export class OrderSplitterService implements OnApplicationBootstrap {
     const orders = model.map((element, i) => {
       const price = new Decimal(element.price ?? FIXED_PRICE);
       const amount = amounts[i];
-      const quantity = amount.dividedBy(price).toDecimalPlaces(quantityDecimalPlaces, Decimal.ROUND_DOWN);
+      const quantity = amount
+        .dividedBy(price)
+        .toDecimalPlaces(quantityDecimalPlaces, Decimal.ROUND_DOWN);
       if (quantity.isZero()) {
-        const minimum = price.times(new Decimal(10).pow(-quantityDecimalPlaces)).toDecimalPlaces(2, Decimal.ROUND_UP);
+        const minimum = price
+          .times(new Decimal(10).pow(-quantityDecimalPlaces))
+          .toDecimalPlaces(2, Decimal.ROUND_UP);
         tooSmall.push(
           `${element.symbol} amount ${amount.toFixed(2)} is too small for any shares at price ${price} (minimum ${minimum.toFixed(2)})`,
         );

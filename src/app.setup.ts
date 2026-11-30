@@ -1,4 +1,8 @@
-import { INestApplication, ValidationPipe, ValidationPipeOptions } from '@nestjs/common';
+import {
+  INestApplication,
+  ValidationPipe,
+  ValidationPipeOptions,
+} from '@nestjs/common';
 import { validationExceptionFactory } from './common/validation-exception.factory';
 import { setupSwagger } from './swagger';
 

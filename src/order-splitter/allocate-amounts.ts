@@ -11,12 +11,21 @@ import Decimal from 'decimal.js';
  * Each amount is therefore within 1 cent of its exact share, and none exceeds it by more than
  * that. Example: $10 at 33.33 / 33.33 / 33.34 % -> 3.33 / 3.33 / 3.34 (not 3.33 × 3 = 9.99).
  */
-export function allocateAmounts(total: Decimal, percentages: number[]): Decimal[] {
+export function allocateAmounts(
+  total: Decimal,
+  percentages: number[],
+): Decimal[] {
   const exact = percentages.map((pct) => total.times(pct).dividedBy(100));
-  const amounts = exact.map((share) => share.toDecimalPlaces(2, Decimal.ROUND_DOWN));
+  const amounts = exact.map((share) =>
+    share.toDecimalPlaces(2, Decimal.ROUND_DOWN),
+  );
 
   // Fewer than one cent is lost per line, so this is a whole number below percentages.length.
-  let leftoverCents = total.minus(Decimal.sum(0, ...amounts)).times(100).round().toNumber();
+  let leftoverCents = total
+    .minus(Decimal.sum(0, ...amounts))
+    .times(100)
+    .round()
+    .toNumber();
 
   const byLargestLoss = exact
     .map((share, index) => ({ index, loss: share.minus(amounts[index]) }))

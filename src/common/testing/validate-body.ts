@@ -1,4 +1,9 @@
-import { BadRequestException, Paramtype, Type, ValidationPipe } from '@nestjs/common';
+import {
+  BadRequestException,
+  Paramtype,
+  Type,
+  ValidationPipe,
+} from '@nestjs/common';
 import { validationPipeOptions } from '../../app.setup';
 
 const pipe = new ValidationPipe(validationPipeOptions);
@@ -14,7 +19,8 @@ export const bodyValidator = <T>(dto: Type<T>, type: Paramtype = 'body') => {
   const messages = (input: Record<string, unknown>): Promise<string[]> =>
     validate(input).then(
       () => [],
-      (err: BadRequestException) => (err.getResponse() as { message: string[] }).message,
+      (err: BadRequestException) =>
+        (err.getResponse() as { message: string[] }).message,
     );
 
   return { validate, messages };

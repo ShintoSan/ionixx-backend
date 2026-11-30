@@ -25,7 +25,11 @@ describe('SettingsService', () => {
 
   it('falls back to the QUANTITY_DECIMAL_PLACES env default', async () => {
     expect(await service.getQuantityDecimalPlaces()).toBe(3);
-    expect(await service.getSettings()).toEqual({ quantityDecimalPlaces: 3, source: 'default', updatedAt: null });
+    expect(await service.getSettings()).toEqual({
+      quantityDecimalPlaces: 3,
+      source: 'default',
+      updatedAt: null,
+    });
   });
 
   it('stores an admin update in Redis and serves it from there', async () => {

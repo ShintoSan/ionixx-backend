@@ -21,13 +21,18 @@ describe('allocateAmounts', () => {
 
   it('always adds up to the total, with each line within a cent of its exact share', () => {
     let seed = 42;
-    const random = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
+    const random = () =>
+      ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
 
     for (let run = 0; run < 2000; run++) {
-      const total = new Decimal(Math.floor(random() * 10_000_000) + 1).dividedBy(100); // 0.01 .. 100,000.00
+      const total = new Decimal(
+        Math.floor(random() * 10_000_000) + 1,
+      ).dividedBy(100); // 0.01 .. 100,000.00
       const lines = 1 + Math.floor(random() * 10);
       // random percentages in hundredths that sum to exactly 100
-      const cuts = Array.from({ length: lines - 1 }, () => Math.floor(random() * 10_000)).sort((a, b) => a - b);
+      const cuts = Array.from({ length: lines - 1 }, () =>
+        Math.floor(random() * 10_000),
+      ).sort((a, b) => a - b);
       const bounds = [0, ...cuts, 10_000];
       const percentages = bounds.slice(1).map((b, i) => (b - bounds[i]) / 100);
 

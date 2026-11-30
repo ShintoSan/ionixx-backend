@@ -29,7 +29,9 @@ describe('OrderSplitterService', () => {
         { provide: OrderSplitterRepository, useValue: repository },
         {
           provide: SettingsService,
-          useValue: { getQuantityDecimalPlaces: async () => quantityDecimalPlaces },
+          useValue: {
+            getQuantityDecimalPlaces: async () => quantityDecimalPlaces,
+          },
         },
       ],
     }).compile();
@@ -60,7 +62,13 @@ describe('OrderSplitterService', () => {
       uninvestedAmount: 0.04, // 0.12 TSLA × 333 = 39.96, not 40
       orders: [
         { symbol: 'AAPL', price: 100, amount: 60, quantity: 0.6, value: 60 },
-        { symbol: 'TSLA', price: 333, amount: 40, quantity: 0.12, value: 39.96 },
+        {
+          symbol: 'TSLA',
+          price: 333,
+          amount: 40,
+          quantity: 0.12,
+          value: 39.96,
+        },
       ],
     });
     expect(result.id).toBeDefined();
@@ -70,21 +78,32 @@ describe('OrderSplitterService', () => {
   it('executes now when the market is open', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-01T15:00:00Z')); // Tue 10:00 New York
     const result = await service.create(body);
-    expect(result).toMatchObject({ marketOpen: true, executeAt: '2026-12-01T15:00:00.000Z' });
+    expect(result).toMatchObject({
+      marketOpen: true,
+      executeAt: '2026-12-01T15:00:00.000Z',
+    });
   });
 
   it('schedules for the next market open when closed', async () => {
     jest.useFakeTimers().setSystemTime(new Date('2026-12-05T15:00:00Z')); // Saturday
     const result = await service.create(body);
-    expect(result).toMatchObject({ marketOpen: false, executeAt: '2026-12-07T14:30:00.000Z' }); // Mon 09:30
+    expect(result).toMatchObject({
+      marketOpen: false,
+      executeAt: '2026-12-07T14:30:00.000Z',
+    }); // Mon 09:30
   });
 
   it('rounds quantities down to the current quantity decimal places setting', async () => {
     const split = (svc: OrderSplitterService) =>
-      svc.create({ ...body, model: [{ symbol: 'AAPL', sharePercentage: 100, price: 3 }] });
+      svc.create({
+        ...body,
+        model: [{ symbol: 'AAPL', sharePercentage: 100, price: 3 }],
+      });
 
     expect((await split(service)).orders[0].quantity).toBe(33.333); // default 3
-    expect((await split(await createService(5))).orders[0].quantity).toBe(33.33333);
+    expect((await split(await createService(5))).orders[0].quantity).toBe(
+      33.33333,
+    );
   });
 
   it('makes line amounts add up to the total, giving the lost cent to the line that lost most', async () => {
@@ -100,12 +119,22 @@ describe('OrderSplitterService', () => {
 
     expect(result.orders.map((o) => o.amount)).toEqual([3.33, 3.33, 3.34]); // previously 3.33 × 3 = 9.99
     expect(result.orders.map((o) => o.quantity)).toEqual([0.033, 0.033, 0.033]);
-    expect(result).toMatchObject({ investedAmount: 9.9, uninvestedAmount: 0.1 });
+    expect(result).toMatchObject({
+      investedAmount: 9.9,
+      uninvestedAmount: 0.1,
+    });
   });
 
   it('reports what an expensive share leaves uninvested', async () => {
-    const result = await service.create({ ...body, model: [{ symbol: 'NVR', sharePercentage: 100, price: 3000 }] });
-    expect(result).toMatchObject({ investedAmount: 99, uninvestedAmount: 1, orders: [{ quantity: 0.033, value: 99 }] });
+    const result = await service.create({
+      ...body,
+      model: [{ symbol: 'NVR', sharePercentage: 100, price: 3000 }],
+    });
+    expect(result).toMatchObject({
+      investedAmount: 99,
+      uninvestedAmount: 1,
+      orders: [{ quantity: 0.033, value: 99 }],
+    });
   });
 
   it('rejects lines too small to buy any shares, and stores nothing', async () => {
@@ -121,7 +150,9 @@ describe('OrderSplitterService', () => {
     await expect(request).rejects.toBeInstanceOf(BadRequestException);
     await expect(request).rejects.toMatchObject({
       response: {
-        message: ['A amount 0.03 is too small for any shares at price 100 (minimum 0.10)'],
+        message: [
+          'A amount 0.03 is too small for any shares at price 100 (minimum 0.10)',
+        ],
       },
     });
     expect(repository.save).not.toHaveBeenCalled();
@@ -129,6 +160,8 @@ describe('OrderSplitterService', () => {
 
   it('throws NotFound for an unknown id', async () => {
     repository.findById.mockResolvedValue(null);
-    await expect(service.findOne('missing')).rejects.toBeInstanceOf(NotFoundException);
+    await expect(service.findOne('missing')).rejects.toBeInstanceOf(
+      NotFoundException,
+    );
   });
 });
