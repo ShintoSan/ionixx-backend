@@ -71,9 +71,9 @@ userId: demo-user   balance: 10000   holdings: { AAPL: 10, TSLA: 5 }
 - `orderList` — non-empty array of `OrderListDTO`
 
 `OrderListDTO`
-- `symbol` — non-empty string
-- `quantity` — positive number, at most `QUANTITY_DECIMAL_PLACES` (3) decimals
-- `price` — optional, ≥ 0; defaults to `FIXED_PRICE` ($100)
+- `symbol` — non-empty string, trimmed and uppercased (`aapl` and `AAPL` are the same stock); may repeat, quantities are summed
+- `quantity` — positive number; at most `QUANTITY_DECIMAL_PLACES` decimals (env var, default 3), checked in `OrdersService` because the value comes from `SettingsService` (admin-set value in Redis, else env default — see `docs/order-splitter.md` Step 3)
+- `price` — optional, > 0; a missing or `null` price defaults to `FIXED_PRICE` ($100)
 - `name` — optional string
 
 Invalid requests return `400` with a list of messages (global `ValidationPipe` + `validationExceptionFactory`).
@@ -81,8 +81,7 @@ Invalid requests return `400` with a list of messages (global `ValidationPipe` +
 ## Step 4 — Build the order
 
 For each line (all arithmetic in `decimal.js`):
-- `price = item.price || FIXED_PRICE`
-- `quantity` rounded down to `QUANTITY_DECIMAL_PLACES`
+- `price = item.price ?? FIXED_PRICE`
 - `amount = price × quantity`, rounded half-up to 2 decimals
 
 `totalAmount` is the sum of line amounts. The order starts with `status: SCHEDULED`.
@@ -147,7 +146,7 @@ Timers are cleared on module shutdown (`onModuleDestroy`).
 | Method | Path | Description |
 | --- | --- | --- |
 | `POST` | `/orders` | Place an order |
-| `GET` | `/orders` | Order history, newest first |
+| `GET` | `/orders` | Order history, newest first. `?offset=` (default 0), `?limit=` (1–100, default 50); total in `X-Total-Count` header |
 | `GET` | `/orders/:id` | One order (UUID); `404` if missing |
 | `GET` | `/orders/users/:userId/portfolio` | Wallet balance and holdings |
 

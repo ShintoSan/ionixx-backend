@@ -1,6 +1,11 @@
 import { Module } from "@nestjs/common";
 import { ConfigModule as NestConfigModule } from "@nestjs/config";
 import * as Joi from 'joi';
+import {
+    QUANTITY_DECIMAL_PLACES_DEFAULT,
+    QUANTITY_DECIMAL_PLACES_MAX,
+    QUANTITY_DECIMAL_PLACES_MIN,
+} from "./config.constants";
 
 @Module({
     imports: [NestConfigModule.forRoot({
@@ -11,7 +16,14 @@ import * as Joi from 'joi';
             REDIS_MODE: Joi.string().valid('memory', 'redis').default('memory'),
             // REDIS_HOST: Joi.string().default('localhost'),
             // REDIS_PORT: Joi.number().default(6379),
-            QUANTITY_DECIMAL_PLACES: Joi.number().integer().min(2).max(7).default(3),
+            // Default precision; an admin can override it at runtime via PATCH /admin/settings.
+            QUANTITY_DECIMAL_PLACES: Joi.number()
+                .integer()
+                .min(QUANTITY_DECIMAL_PLACES_MIN)
+                .max(QUANTITY_DECIMAL_PLACES_MAX)
+                .default(QUANTITY_DECIMAL_PLACES_DEFAULT),
+            // Required in the x-api-key header for /admin routes. Unset = admin API disabled.
+            ADMIN_API_KEY: Joi.string().min(16).optional(),
         })
     })],
 })

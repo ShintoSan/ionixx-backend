@@ -4,6 +4,7 @@ import RedisMock from 'ioredis-mock';
 import { OrdersService } from './orders.service';
 import { OrdersRepository } from './orders.repository';
 import { REDIS_CLIENT } from '../common/redis/redis.constants';
+import { SettingsService } from '../settings/settings.service';
 import { orderType } from './dto/create-order.dto';
 
 const USER = 'demo-user'; // seeded with $10,000, 10 AAPL, 5 TSLA
@@ -18,7 +19,10 @@ describe('OrdersService', () => {
   const order = (type: orderType, orderList: any[], userId = USER) =>
     service.create({ userId, type, orderList } as any);
 
+  const settings = { getQuantityDecimalPlaces: jest.fn() };
+
   beforeEach(async () => {
+    settings.getQuantityDecimalPlaces.mockResolvedValue(3);
     jest.useFakeTimers({ doNotFake: ['nextTick', 'setImmediate', 'queueMicrotask'] });
     jest.setSystemTime(TUESDAY_OPEN);
     module = await Test.createTestingModule({
@@ -26,6 +30,7 @@ describe('OrdersService', () => {
         OrdersService,
         OrdersRepository,
         { provide: REDIS_CLIENT, useValue: new RedisMock() },
+        { provide: SettingsService, useValue: settings },
       ],
     }).compile();
     service = module.get(OrdersService);
@@ -71,7 +76,7 @@ describe('OrdersService', () => {
       BadRequestException,
     );
     expect((await service.getPortfolio(USER)).balance).toBe(10000);
-    expect(await service.findAll()).toHaveLength(0);
+    expect((await service.findAll(0, 50)).total).toBe(0);
   });
 
   it('rejects a SELL of more than is held, summing repeated symbols', async () => {
@@ -113,11 +118,39 @@ describe('OrdersService', () => {
     expect(failed.failureReason).toMatch(/Insufficient TSLA/);
   });
 
+  it('rejects quantities with more than the current decimal places setting', async () => {
+    await expect(order(orderType.BUY, [{ symbol: 'AAPL', quantity: 1.2345 }])).rejects.toMatchObject({
+      response: { message: ['AAPL quantity must be a number with at most 3 decimal places'] },
+    });
+    await expect(order(orderType.BUY, [{ symbol: 'AAPL', quantity: 1.234 }])).resolves.toMatchObject({
+      status: 'EXECUTED',
+    });
+
+    settings.getQuantityDecimalPlaces.mockResolvedValue(5); // admin raised it
+    await expect(order(orderType.BUY, [{ symbol: 'AAPL', quantity: 1.2345 }])).resolves.toMatchObject({
+      status: 'EXECUTED',
+    });
+  });
+
   it('lists orders newest first', async () => {
     const a = await order(orderType.BUY, [{ symbol: 'AAPL', quantity: 1 }]);
     jest.setSystemTime(new Date(TUESDAY_OPEN.getTime() + 1000));
     const b = await order(orderType.BUY, [{ symbol: 'AAPL', quantity: 1 }]);
 
-    expect((await service.findAll()).map((o) => o.id)).toEqual([b.id, a.id]);
+    expect((await service.findAll(0, 50)).items.map((o) => o.id)).toEqual([b.id, a.id]);
+  });
+
+  it('pages history with offset/limit and reports the total', async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      jest.setSystemTime(new Date(TUESDAY_OPEN.getTime() + i * 1000));
+      ids.unshift((await order(orderType.BUY, [{ symbol: 'AAPL', quantity: 1 }])).id); // newest first
+    }
+
+    const page = await service.findAll(1, 2);
+    expect(page.total).toBe(5);
+    expect(page.items.map((o) => o.id)).toEqual(ids.slice(1, 3));
+    expect((await service.findAll(4, 50)).items.map((o) => o.id)).toEqual([ids[4]]);
+    expect((await service.findAll(10, 50)).items).toEqual([]);
   });
 });

@@ -1,6 +1,10 @@
 export const FIXED_PRICE = 100;
 
-export const QUANTITY_DECIMAL_PLACES = 3;
+// Upper bound for an order-splitter totalAmount (USD). Keeps amounts well within exact JSON-number range.
+export const MAX_TOTAL_AMOUNT = 1_000_000_000;
+
+// Quantity precision is configurable: QUANTITY_DECIMAL_PLACES env var (default 3, range 2–7),
+// read through ConfigService — see libs/common/src/config/config.module.ts.
 
 // Market session (NYSE-style regular hours), Monday–Friday.
 export const MARKET_TIMEZONE = 'America/New_York';

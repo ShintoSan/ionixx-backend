@@ -10,8 +10,10 @@ import { randomUUID } from 'crypto';
 import Decimal from 'decimal.js';
 import { OrderLine, OrdersRepository, StoredTrade } from './orders.repository';
 import { CreateOrderDTO, orderType } from './dto/create-order.dto';
-import { DEMO_USER, FIXED_PRICE, QUANTITY_DECIMAL_PLACES } from '../common/constant';
+import { DEMO_USER, FIXED_PRICE } from '../common/constant';
 import { isMarketOpen, nextMarketOpen } from '../common/market-hours';
+import { SettingsService } from '../settings/settings.service';
+import { Page } from '../common/dto/pagination-query.dto';
 
 @Injectable()
 export class OrdersService implements OnApplicationBootstrap, OnModuleDestroy {
@@ -20,7 +22,10 @@ export class OrdersService implements OnApplicationBootstrap, OnModuleDestroy {
     // Serialises balance/holdings read-modify-write per user (single app instance).
     private readonly userLocks = new Map<string, Promise<unknown>>();
 
-    constructor(private readonly orderRepository: OrdersRepository) {}
+    constructor(
+        private readonly orderRepository: OrdersRepository,
+        private readonly settingsService: SettingsService,
+    ) {}
 
     // Redis outlives app restarts, so wipe our keys on boot: data must not survive a restart.
     async onApplicationBootstrap() {
@@ -37,9 +42,15 @@ export class OrdersService implements OnApplicationBootstrap, OnModuleDestroy {
         const { userId, type, orderList } = createOrderDTO;
         const now = new Date();
 
+        const quantityDecimalPlaces = await this.settingsService.getQuantityDecimalPlaces();
+        const precisionErrors = orderList
+            .filter((item) => new Decimal(item.quantity).decimalPlaces() > quantityDecimalPlaces)
+            .map((item) => `${item.symbol} quantity must be a number with at most ${quantityDecimalPlaces} decimal places`);
+        if (precisionErrors.length) throw new BadRequestException(precisionErrors);
+
         const orders: OrderLine[] = orderList.map((item) => {
-            const price = new Decimal(item.price || FIXED_PRICE);
-            const quantity = new Decimal(item.quantity).toDecimalPlaces(QUANTITY_DECIMAL_PLACES, Decimal.ROUND_DOWN);
+            const price = new Decimal(item.price ?? FIXED_PRICE);
+            const quantity = new Decimal(item.quantity);
             return {
                 ...item,
                 price: price.toNumber(),
@@ -78,8 +89,12 @@ export class OrdersService implements OnApplicationBootstrap, OnModuleDestroy {
         });
     }
 
-    findAll() {
-        return this.orderRepository.findAll();
+    async findAll(offset: number, limit: number): Promise<Page<StoredTrade>> {
+        const [items, total] = await Promise.all([
+            this.orderRepository.findAll(offset, limit),
+            this.orderRepository.count(),
+        ]);
+        return { items, total };
     }
 
     async findOne(id: string) {

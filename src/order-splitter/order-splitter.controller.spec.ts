@@ -8,7 +8,7 @@ describe('OrderSplitterController', () => {
   beforeEach(async () => {
     const module: TestingModule = await Test.createTestingModule({
       controllers: [OrderSplitterController],
-      providers: [OrderSplitterService],
+      providers: [{ provide: OrderSplitterService, useValue: {} }],
     }).compile();
 
     controller = module.get<OrderSplitterController>(OrderSplitterController);

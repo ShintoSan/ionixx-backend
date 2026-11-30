@@ -1,99 +1,125 @@
-<p align="center">
-  <a href="http://nestjs.com/" target="blank"><img src="https://nestjs.com/img/logo-small.svg" width="120" alt="Nest Logo" /></a>
-</p>
+# Robo-advisor Orders API
 
-[circleci-image]: https://img.shields.io/circleci/build/github/nestjs/nest/master?token=abc123def456
-[circleci-url]: https://circleci.com/gh/nestjs/nest
+NestJS proof-of-concept for a robo-advisor's managed investments:
 
-  <p align="center">A progressive <a href="http://nodejs.org" target="_blank">Node.js</a> framework for building efficient and scalable server-side applications.</p>
-    <p align="center">
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/v/@nestjs/core.svg" alt="NPM Version" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/l/@nestjs/core.svg" alt="Package License" /></a>
-<a href="https://www.npmjs.com/~nestjscore" target="_blank"><img src="https://img.shields.io/npm/dm/@nestjs/common.svg" alt="NPM Downloads" /></a>
-<a href="https://circleci.com/gh/nestjs/nest" target="_blank"><img src="https://img.shields.io/circleci/build/github/nestjs/nest/master" alt="CircleCI" /></a>
-<a href="https://coveralls.io/github/nestjs/nest?branch=master" target="_blank"><img src="https://coveralls.io/repos/github/nestjs/nest/badge.svg?branch=master#9" alt="Coverage" /></a>
-<a href="https://discord.gg/G7Qnnhy" target="_blank"><img src="https://img.shields.io/badge/discord-online-brightgreen.svg" alt="Discord"/></a>
-<a href="https://opencollective.com/nest#backer" target="_blank"><img src="https://opencollective.com/nest/backers/badge.svg" alt="Backers on Open Collective" /></a>
-<a href="https://opencollective.com/nest#sponsor" target="_blank"><img src="https://opencollective.com/nest/sponsors/badge.svg" alt="Sponsors on Open Collective" /></a>
-  <a href="https://paypal.me/kamilmysliwiec" target="_blank"><img src="https://img.shields.io/badge/Donate-PayPal-ff3f59.svg" alt="Donate us"/></a>
-    <a href="https://opencollective.com/nest#sponsor"  target="_blank"><img src="https://img.shields.io/badge/Support%20us-Open%20Collective-41B883.svg" alt="Support us"></a>
-  <a href="https://twitter.com/nestframework" target="_blank"><img src="https://img.shields.io/twitter/follow/nestframework.svg?style=social&label=Follow" alt="Follow us on Twitter"></a>
-</p>
-  <!--[![Backers on Open Collective](https://opencollective.com/nest/backers/badge.svg)](https://opencollective.com/nest#backer)
-  [![Sponsors on Open Collective](https://opencollective.com/nest/sponsors/badge.svg)](https://opencollective.com/nest#sponsor)-->
+- **Order splitter:** given a model portfolio and a total amount, returns the amount and number of shares per stock, and when the orders should be executed. It is a calculation only: it places no orders and does not check a user's balance or holdings.
+- **Order execution:** places BUY/SELL orders (e.g. the lines of a split) against a user's wallet and holdings — this is where balance (BUY) and holdings (SELL) are checked — executing immediately when the market is open or scheduling for the next open.
+- **History:** past splits and orders.
+- **Admin settings:** the allowed decimal places for share quantities can be changed at runtime.
 
-## Description
+Requirements: `docs/requirement.md`. Design notes: `docs/order-execution.md`, `docs/order-splitter.md`.
 
-[Nest](https://github.com/nestjs/nest) framework TypeScript starter repository.
-
-## Project setup
+## Setup
 
 ```bash
-$ yarn install
+yarn install
+yarn start:dev            # http://localhost:4002
 ```
 
-## Compile and run the project
+API docs (Swagger UI): **http://localhost:4002/docs** — OpenAPI JSON at `/docs-json`.
+
+No Redis server is needed by default: the app uses an in-process Redis (`ioredis-mock`). All data is cleared on startup.
+
+## Environment variables
+
+Read from the environment or a `.env` file. Validated at startup; an invalid value stops the app.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `PORT` | `4002` | HTTP port |
+| `REDIS_MODE` | `memory` | `memory` = in-process Redis; `redis` = connect to a real server (`REDIS_HOST` / `REDIS_PORT`) |
+| `QUANTITY_DECIMAL_PLACES` | `3` | Default max decimal places for share quantities (2–7). Admins can override at runtime. |
+| `ADMIN_API_KEY` | — | Key required in the `x-api-key` header for `/admin` routes (min 16 chars). Unset = admin API disabled. |
+
+## Endpoints
+
+All request and response bodies are JSON. Amounts are USD.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `POST` | `/order-splitter` | Split an amount across a model portfolio |
+| `GET` | `/order-splitter` | Historic splits, newest first (paged) |
+| `GET` | `/order-splitter/:id` | One split |
+| `POST` | `/orders` | Place a BUY or SELL order |
+| `GET` | `/orders` | Historic orders, newest first (paged) |
+| `GET` | `/orders/:id` | One order |
+| `GET` | `/orders/users/:userId/portfolio` | A user's wallet balance and holdings |
+| `GET` | `/admin/settings` | Current settings (needs `x-api-key`) |
+| `PATCH` | `/admin/settings` | Update settings (needs `x-api-key`) |
+
+Full request/response schemas and examples are in Swagger UI at `/docs`.
+
+### Rules
+
+- **Price:** every stock is priced at **$100** unless the request passes a `price`, which takes priority.
+- **Market hours:** Monday–Friday, 09:30–16:00 America/New_York (holidays not modelled).
+- **Amounts** add up to `totalAmount` exactly (largest-remainder rounding to the cent).
+- **Quantities** are rounded down to the decimal places setting (default 3), so a line never costs more than its amount. Each line's `value` is what its quantity costs; `uninvestedAmount` is what's left over (e.g. 0.12 TSLA × $333 = $39.96 of the $40). A line too small for any shares is rejected with 400.
+- **History paging:** `?offset=` (default 0) and `?limit=` (1–100, default 50). The body is a JSON array; the total is in the `X-Total-Count` header.
+- **Errors** return `{ statusCode, message, error }`; validation errors list every problem in `message`.
+- **Demo user:** `demo-user` is seeded on startup with $10,000, 10 AAPL and 5 TSLA.
+
+### Examples
+
+Split $100 into 60% AAPL (fixed price) and 40% TSLA (partner price $333):
 
 ```bash
-# development
-$ yarn run start
-
-# watch mode
-$ yarn run start:dev
-
-# production mode
-$ yarn run start:prod
+curl -X POST localhost:4002/order-splitter -H 'content-type: application/json' -d '{
+  "type": "BUY", "totalAmount": 100, "modelName": "Growth",
+  "model": [
+    { "symbol": "AAPL", "sharePercentage": 60 },
+    { "symbol": "TSLA", "sharePercentage": 40, "price": 333 }
+  ]
+}'
 ```
 
-## Run tests
+```json
+{
+  "id": "…", "createdAt": "2026-12-01T15:00:00.000Z", "modelName": "Growth", "type": "BUY", "amount": 100,
+  "investedAmount": 99.96, "uninvestedAmount": 0.04,
+  "marketOpen": true, "executeAt": "2026-12-01T15:00:00.000Z",
+  "orders": [
+    { "symbol": "AAPL", "sharePercentage": 60, "price": 100, "amount": 60, "quantity": 0.6, "value": 60 },
+    { "symbol": "TSLA", "sharePercentage": 40, "price": 333, "amount": 40, "quantity": 0.12, "value": 39.96 }
+  ]
+}
+```
+
+Buy 1.5 AAPL for the demo user:
 
 ```bash
-# unit tests
-$ yarn run test
-
-# e2e tests
-$ yarn run test:e2e
-
-# test coverage
-$ yarn run test:cov
+curl -X POST localhost:4002/orders -H 'content-type: application/json' -d '{
+  "userId": "demo-user", "type": "BUY",
+  "orderList": [{ "symbol": "AAPL", "quantity": 1.5 }]
+}'
 ```
 
-## Deployment
+Returns the order with `status` `EXECUTED` (market open) or `SCHEDULED` with `scheduledFor` (market closed).
 
-When you're ready to deploy your NestJS application to production, there are some key steps you can take to ensure it runs as efficiently as possible. Check out the [deployment documentation](https://docs.nestjs.com/deployment) for more information.
-
-If you are looking for a cloud-based platform to deploy your NestJS application, check out [Mau](https://mau.nestjs.com), our official platform for deploying NestJS applications on AWS. Mau makes deployment straightforward and fast, requiring just a few simple steps:
+Change the quantity decimal places to 5:
 
 ```bash
-$ yarn install -g mau
-$ mau deploy
+ADMIN_API_KEY=local-admin-key-123456 yarn start:dev
+curl -X PATCH localhost:4002/admin/settings \
+  -H 'x-api-key: local-admin-key-123456' -H 'content-type: application/json' \
+  -d '{ "quantityDecimalPlaces": 5 }'
 ```
 
-With Mau, you can deploy your application in just a few clicks, allowing you to focus on building features rather than managing infrastructure.
+## Response times
 
-## Resources
+Every request's response time is logged to the console in milliseconds:
 
-Check out a few resources that may come in handy when working with NestJS:
+```
+[ResponseTime] POST /order-splitter 201 - 3.93ms
+```
 
-- Visit the [NestJS Documentation](https://docs.nestjs.com) to learn more about the framework.
-- For questions and support, please visit our [Discord channel](https://discord.gg/G7Qnnhy).
-- To dive deeper and get more hands-on experience, check out our official video [courses](https://courses.nestjs.com/).
-- Deploy your application to AWS with the help of [NestJS Mau](https://mau.nestjs.com) in just a few clicks.
-- Visualize your application graph and interact with the NestJS application in real-time using [NestJS Devtools](https://devtools.nestjs.com).
-- Need help with your project (part-time to full-time)? Check out our official [enterprise support](https://enterprise.nestjs.com).
-- To stay in the loop and get updates, follow us on [X](https://x.com/nestframework) and [LinkedIn](https://linkedin.com/company/nestjs).
-- Looking for a job, or have a job to offer? Check out our official [Jobs board](https://jobs.nestjs.com).
+## Scripts
 
-## Support
-
-Nest is an MIT-licensed open source project. It can grow thanks to the sponsors and support by the amazing backers. If you'd like to join them, please [read more here](https://docs.nestjs.com/support).
-
-## Stay in touch
-
-- Author - [Kamil Myśliwiec](https://twitter.com/kammysliwiec)
-- Website - [https://nestjs.com](https://nestjs.com/)
-- Twitter - [@nestframework](https://twitter.com/nestframework)
-
-## License
-
-Nest is [MIT licensed](https://github.com/nestjs/nest/blob/master/LICENSE).
+```bash
+yarn build && yarn start:prod   # production build (dist/src/main)
+yarn lint                       # eslint --fix
+yarn format                     # prettier
+yarn test                       # unit tests
+npx jest src/orders             # tests in one folder
+yarn test:e2e                   # end-to-end tests
+```

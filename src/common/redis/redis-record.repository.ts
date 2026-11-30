@@ -39,6 +39,10 @@ export abstract class RedisRecordRepository<T extends StoredRecord = StoredRecor
     return raw ? JSON.parse(raw) : null;
   }
 
+  async count(): Promise<number> {
+    return this.redis.zcard(this.indexKey);
+  }
+
   async findAll(offset = 0, limit = 50): Promise<T[]> {
     const ids = await this.redis.zrevrange(this.indexKey, offset, offset + limit - 1);
     if (!ids.length) return [];
