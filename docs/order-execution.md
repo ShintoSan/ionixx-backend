@@ -2,6 +2,8 @@
 
 `POST /orders` places a BUY or SELL order for a user, checks market hours and funds, simulates execution, and stores the order in Redis.
 
+Every `/orders` route requires the partner key (`x-api-key`) and a verified user (`x-user-id`). The user always comes from that header, never the body, and each user only sees their own orders and portfolio. See `docs/auth.md`.
+
 ## Requirements
 
 1. Check whether the market is open; if not, schedule the order for the next market open.
@@ -22,7 +24,9 @@
 | `src/orders/orders.repository.ts` | Orders, wallet and holdings storage |
 | `src/orders/orders.service.ts` | Order flow: checks, scheduling, execution |
 | `src/orders/orders.controller.ts` | HTTP endpoints |
-| `src/orders/orders.module.ts` | Wires controller, service, repository |
+| `src/orders/orders.module.ts` | Wires controller, service, repository; imports `UsersModule` for the user guard |
+| `src/common/guards/partner-api-key.guard.ts`, `partner-user.guard.ts` | `x-api-key` and `x-user-id` checks (see `docs/auth.md`) |
+| `src/common/decorators/current-user-id.decorator.ts` | `@CurrentUserId()`: the verified user id in handlers |
 
 ---
 
@@ -37,10 +41,16 @@ Key layout for a repository with prefix `<prefix>`:
 | `<prefix>:order:<id>` | string | JSON document of the record |
 | `<prefix>:orders` | sorted set | record ids, scored by `createdAt` (ms) |
 
-Methods: `save()` (SET + ZADD in one MULTI), `findById()`, `findAll(offset, limit)` (newest first via ZREVRANGE + MGET), `clear()` (SCAN + DEL on `<prefix>:*`, never FLUSHDB).
+Methods:
+- `save()`: SET plus a ZADD into every index from `indexKeysFor(record)`, all in one MULTI.
+- `findById()`.
+- `findAll(offset, limit)` and `count()` over the main index.
+- `clear()`: SCAN + DEL on `<prefix>:*`, never FLUSHDB.
+
+Subclasses add secondary indexes by overriding `indexKeysFor()`, and read them with the protected `findPage(index, offset, limit)` (newest first via ZREVRANGE + MGET).
 
 - `OrderSplitterRepository` extends it with prefix `order-splitter` (keys unchanged).
-- `OrdersRepository` extends it with prefix `orders`.
+- `OrdersRepository` extends it with prefix `orders` and adds a per-user index, read with `findAllForUser(userId, offset, limit)` and `countForUser(userId)`.
 
 ## Step 2 — Users, wallets and holdings
 
@@ -58,11 +68,15 @@ The codebase had no notion of a user. The user is now taken from the verified `x
 - `applyTrade(userId, balance, holdings)` — writes the new balance and holdings in one MULTI; positions that reach zero are deleted.
 - `seedUser(userId, balance, holdings)`
 
+Unknown users read as an empty wallet: balance `0`, no holdings.
+
 On startup (`onApplicationBootstrap`) the service clears all `orders:*` keys (data must not survive a restart) and seeds a demo user from `DEMO_USER` in `src/common/constant.ts`:
 
 ```
 userId: demo-user   balance: 10000   holdings: { AAPL: 10, TSLA: 5 }
 ```
+
+`empty-user` is also a valid user (`MOCK_USERS`) but has no wallet or holdings. Tests use it to cover insufficient funds and per-user isolation.
 
 ## Step 3 — Request validation
 
@@ -76,7 +90,9 @@ userId: demo-user   balance: 10000   holdings: { AAPL: 10, TSLA: 5 }
 - `price` — optional, > 0; a missing or `null` price defaults to `FIXED_PRICE` ($100)
 - `name` — optional string
 
-Invalid requests return `400` with a list of messages (global `ValidationPipe` + `validationExceptionFactory`).
+Invalid requests return `400` with a list of messages (global `ValidationPipe` + `validationExceptionFactory`). Unknown body fields are stripped (`whitelist`), so a `userId` in the body is ignored.
+
+Auth runs before validation: a missing or wrong key, or a missing `x-user-id`, gets `401`; an unknown user gets `403`.
 
 ## Step 4 — Build the order
 
@@ -106,8 +122,10 @@ For each line (all arithmetic in `decimal.js`):
 
 ## Step 7 — Place the order
 
+The `userId` passed to `OrdersService.create(userId, dto)` is the verified `x-user-id`.
+
 **Market closed**
-1. Run `checkFunds`; if it fails, return `400` and store nothing (fail fast).
+1. Run `checkFunds`; if it fails, return `400` and store nothing (fail fast). Funds are not reserved (see Step 10).
 2. Set `scheduledFor = nextMarketOpen(now)`.
 3. Save the order with `status: SCHEDULED`.
 4. Start an in-memory timer that calls `executeScheduled(id)` at `scheduledFor`.
@@ -139,7 +157,10 @@ Timers are cleared on module shutdown (`onModuleDestroy`).
 
 `withUserLock(userId, fn)` chains a user's trades on an in-memory promise so balance/holdings read-modify-write steps never interleave.
 
-**Limitation:** both the lock and the scheduling timers live in process memory, so this is correct only for a single app instance. Multiple instances sharing one Redis would need a Redis-based lock and a shared scheduler (e.g. a sorted set of due orders polled by a worker).
+**Limitations**
+- **Single instance only.** The lock and the scheduling timers live in process memory. Multiple instances sharing one Redis would need a Redis-based lock and a shared scheduler (for example, a sorted set of due orders polled by a worker).
+- **Scheduled orders don't reserve funds.** The check when an order is placed sees only the current balance and holdings. Several scheduled orders, or a scheduled order followed by an immediate one, can each pass on their own, and the extra ones end up `FAILED` at the next open. Reserving funds (an "available" vs "settled" balance) would make the placement-time check reliable.
+- **Timers don't survive a restart.** This is consistent with the "data must not survive restart" rule, since scheduled orders are wiped on boot as well.
 
 ## Step 11 — Endpoints
 
@@ -149,6 +170,8 @@ Timers are cleared on module shutdown (`onModuleDestroy`).
 | `GET` | `/orders` | The caller's order history, newest first. `?offset=` (default 0), `?limit=` (1–100, default 50); total in `X-Total-Count` header |
 | `GET` | `/orders/:id` | One order (UUID); `404` if missing or another user's |
 | `GET` | `/orders/portfolio` | The caller's wallet balance and holdings |
+
+All routes need `x-api-key` and `x-user-id`.
 
 ### Example
 
@@ -207,7 +230,17 @@ Insufficient funds:
   - SELL over holdings is rejected (including repeated symbols and unheld symbols)
   - closed market schedules for the next open, then executes on schedule
   - scheduled order is marked `FAILED` if funds are gone at execution time
-  - history is returned newest first
-- `src/orders/orders.controller.spec.ts` — controller wiring.
+  - quantities over the current decimal-places setting are rejected, and raising the setting allows them
+  - history is returned newest first and paged with offset/limit
+  - history and lookups are scoped to the order's user, including scheduled orders after they run
+- `src/orders/dto/create-order.dto.spec.ts`: price and symbol validation; a body `userId` is stripped.
+- `src/orders/orders.controller.spec.ts`: controller wiring.
+- `test/orders.e2e-spec.ts`: the full app over HTTP:
+  - the seeded portfolio
+  - execution when open, and scheduling when closed
+  - the 400 cases
+  - history with `X-Total-Count`
+  - the user is taken from the header; users can't see each other's orders
+  - every 401/403 auth case, with the key checked before the user
 
-Run: `yarn test`
+Run: `yarn test` (unit) and `yarn test:e2e`.
