@@ -20,6 +20,8 @@ npx jest src/orders/orders.service.spec.ts      # single file
 npx jest -t 'schedules for the next market open' # single test by name
 yarn test:e2e                       # test/*.e2e-spec.ts (full app, in-memory Redis)
 npx tsc --noEmit                    # type-check
+docker compose up --build           # container, in-memory Redis
+REDIS_MODE=redis docker compose --profile redis up --build  # container + real Redis
 ```
 
 Swagger UI is served at `/docs` (OpenAPI JSON at `/docs-json`), set up in `src/swagger.ts`. `@nestjs/swagger` is on 7.x to match NestJS 10; the 12.x originally installed requires NestJS 12 and is ESM-only (Jest can't load it). Check peer deps before upgrading it. Keep `@ApiProperty` on DTOs and the `*-response.dto.ts` models in sync when changing request/response shapes.
@@ -28,7 +30,7 @@ Swagger UI is served at `/docs` (OpenAPI JSON at `/docs-json`), set up in `src/s
 
 **Module wiring.** `AppModule` imports `ConfigModule` (from `libs/common`, imported by relative path since there is no tsconfig path alias), `RedisModule`, `OrderSplitterModule` and `OrdersModule`, and applies `ResponseTimeMiddleware` to every route. `SettingsModule` is not in `AppModule`: the feature modules import it. `helmet`, `compression`, `@nestjs/throttler`, `@nestjs/terminus` and `nestjs-pino` are in `package.json` but nothing uses them yet.
 
-**Redis is the only store.** `src/common/redis/redis.module.ts` is a global module providing `REDIS_CLIENT`. With `REDIS_MODE=memory` (the default) it is an in-process `ioredis-mock`; with `REDIS_MODE=redis` it connects to `REDIS_HOST`/`REDIS_PORT` (those two are commented out of the Joi schema in `libs/common/src/config/config.module.ts`, so re-enable them before using real Redis).
+**Redis is the only store.** `src/common/redis/redis.module.ts` is a global module providing `REDIS_CLIENT`. With `REDIS_MODE=memory` (the default) it is an in-process `ioredis-mock`; with `REDIS_MODE=redis` it connects to `REDIS_HOST`/`REDIS_PORT` (defaults `localhost:6379`). `docker-compose.yml` has a `redis` profile that runs a Redis container; the multi-stage `Dockerfile` runs `node dist/src/main` as the `node` user.
 
 **"Data must not survive restart"** is enforced by each feature service calling its repository's `clear()` in `onApplicationBootstrap`. Any new store must do the same, and must only delete its own key prefix (SCAN + DEL, never FLUSHDB).
 

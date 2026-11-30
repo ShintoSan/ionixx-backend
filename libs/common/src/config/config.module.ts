@@ -15,8 +15,8 @@ import {
         PORT: Joi.number().default(4002),
         // 'memory' = in-process ioredis-mock (default); 'redis' = connect to a real server
         REDIS_MODE: Joi.string().valid('memory', 'redis').default('memory'),
-        // REDIS_HOST: Joi.string().default('localhost'),
-        // REDIS_PORT: Joi.number().default(6379),
+        REDIS_HOST: Joi.string().default('localhost'),
+        REDIS_PORT: Joi.number().default(6379),
         // Default precision; an admin can override it at runtime via PATCH /admin/settings.
         QUANTITY_DECIMAL_PLACES: Joi.number()
           .integer()

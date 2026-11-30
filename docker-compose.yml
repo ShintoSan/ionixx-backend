@@ -1,0 +1,26 @@
+# In-memory Redis (default):  docker compose up --build
+# Real Redis container:       REDIS_MODE=redis docker compose --profile redis up --build
+services:
+  app:
+    build: .
+    ports:
+      - '${PORT:-4002}:4002'
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: 4002
+      REDIS_MODE: ${REDIS_MODE:-memory}
+      REDIS_HOST: redis
+      REDIS_PORT: 6379
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    profiles: ['redis']
+    # No volume: data must not survive a restart.
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 5

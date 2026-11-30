@@ -20,6 +20,20 @@ API docs (Swagger UI): **http://localhost:4002/docs** — OpenAPI JSON at `/docs
 
 No Redis server is needed by default: the app uses an in-process Redis (`ioredis-mock`). All data is cleared on startup.
 
+### Docker
+
+```bash
+docker compose up --build                                   # in-memory Redis (default)
+REDIS_MODE=redis docker compose --profile redis up --build  # with a real Redis container
+```
+
+Compose reads `.env` if present. Without compose:
+
+```bash
+docker build -t ionixx-backend .
+docker run -p 4002:4002 -e PARTNER_API_KEY=local-partner-key-123456 -e ADMIN_API_KEY=local-admin-key-123456 ionixx-backend
+```
+
 ## Environment variables
 
 Read from the environment or a `.env` file. Validated at startup; an invalid value stops the app.
@@ -28,6 +42,8 @@ Read from the environment or a `.env` file. Validated at startup; an invalid val
 | --- | --- | --- |
 | `PORT` | `4002` | HTTP port |
 | `REDIS_MODE` | `memory` | `memory` = in-process Redis; `redis` = connect to a real server (`REDIS_HOST` / `REDIS_PORT`) |
+| `REDIS_HOST` | `localhost` | Redis host when `REDIS_MODE=redis` (`redis` under compose) |
+| `REDIS_PORT` | `6379` | Redis port when `REDIS_MODE=redis` |
 | `QUANTITY_DECIMAL_PLACES` | `3` | Default max decimal places for share quantities (2–7). Admins can override at runtime. |
 | `ADMIN_API_KEY` | — | Key required in the `x-api-key` header for `/admin` routes (min 16 chars). Unset = admin API disabled. |
 | `PARTNER_API_KEY` | — | Key required in the `x-api-key` header for `/order-splitter` and `/orders` routes (min 16 chars). Unset = partner API disabled. |
